@@ -20,8 +20,22 @@ ALTER TABLE locations ADD COLUMN IF NOT EXISTS region_id INTEGER REFERENCES regi
 ALTER TABLE events ADD COLUMN IF NOT EXISTS region_id INTEGER REFERENCES regions(id) ON DELETE CASCADE;
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS region_id INTEGER REFERENCES regions(id) ON DELETE CASCADE;
 
-INSERT INTO regions (name) VALUES ('Ottawa'), ('Toronto')
-ON CONFLICT DO NOTHING;
+-- Once add-public-data-api.sql has run, regions.slug is NOT NULL, so re-runs
+-- must supply it (NOT NULL is checked before ON CONFLICT can skip the row).
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'regions' AND column_name = 'slug'
+    ) THEN
+        INSERT INTO regions (name, slug) VALUES ('Ottawa', 'ottawa'), ('Toronto', 'toronto')
+        ON CONFLICT DO NOTHING;
+    ELSE
+        INSERT INTO regions (name) VALUES ('Ottawa'), ('Toronto')
+        ON CONFLICT DO NOTHING;
+    END IF;
+END
+$$;
 
 UPDATE locations
 SET region_id = (SELECT id FROM regions WHERE LOWER(name) = 'ottawa')

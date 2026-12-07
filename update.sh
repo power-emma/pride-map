@@ -112,14 +112,14 @@ if [[ "$MODE" == rollback ]]; then
   echo "Rolled back: '$DB_NAME' now holds the contents of $ROLLBACK_FILE."
   echo "The upgraded database was kept as '$KEPT_DB'. Once you're sure you don't need it:"
   echo "  PGPASSWORD='$DB_PASS' psql -U $DB_USER -h $DB_HOST -p $DB_PORT -d postgres -c 'DROP DATABASE \"$KEPT_DB\"'"
-  echo "Remember to also check out the old code (git checkout cf1034a) before restarting."
+  echo "Remember to also check out the code you were running before the update before restarting."
   exit 0
 fi
 
 # Row counts of every table that exists, as "table=count" lines.
 snapshot_counts() {
   local tbl
-  for tbl in categories locations location_categories admin_users submissions events users password_change_requests; do
+  for tbl in categories locations location_categories admin_users submissions events users password_change_requests regions region_admins; do
     if table_exists "$tbl"; then
       echo "$tbl=$(scalar "SELECT COUNT(*) FROM $tbl")"
     fi
@@ -202,11 +202,12 @@ step "Verifying"
 AFTER="$(snapshot_counts)"
 problems=0
 
-# Every table that existed before must still have exactly as many rows.
+# Every table that existed before must still have at least as many rows.
+# (Migrations only add: e.g. add-regions.sql re-seeds Ottawa/Toronto.)
 while IFS='=' read -r tbl before_count; do
   [[ -z "$tbl" ]] && continue
   after_count="$(grep "^$tbl=" <<<"$AFTER" | cut -d= -f2)"
-  if [[ "$after_count" != "$before_count" ]]; then
+  if [[ -z "$after_count" || "$after_count" -lt "$before_count" ]]; then
     echo "  ✗ $tbl: $before_count rows before, ${after_count:-none} after" >&2
     problems=1
   else
@@ -223,10 +224,15 @@ else
   echo "  ✓ all $(scalar "SELECT COUNT(*) FROM admin_users") admin login(s) carried over as admin accounts"
 fi
 
-for tbl in users password_change_requests submissions events; do
+for tbl in users password_change_requests submissions events regions region_admins; do
   table_exists "$tbl" || { echo "  ✗ table '$tbl' missing" >&2; problems=1; }
 done
-for column in locations.owner_id events.owner_id submissions.user_id locations.image_data events.title_fr; do
+for column in \
+    locations.owner_id events.owner_id submissions.user_id locations.image_data events.title_fr \
+    locations.region_id events.region_id submissions.region_id regions.slug regions.updated_at \
+    locations.contact_email locations.contact_phone locations.hours locations.tags locations.updated_at \
+    submissions.contact_email submissions.contact_phone submissions.hours submissions.tags \
+    events.tags events.updated_at; do
   exists="$(scalar "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${column%%.*}' AND column_name = '${column#*.}')")"
   [[ "$exists" == "t" ]] || { echo "  ✗ column '$column' missing" >&2; problems=1; }
 done
